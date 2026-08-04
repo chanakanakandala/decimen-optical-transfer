@@ -223,14 +223,34 @@ function captureFrame() {
   if (!vw || !vh) return;
   captureTimes.push(performance.now());
   if (pool.busyCount === pool.size) return; // all busy — drop it, no harm done
-  if (grab.width !== vw || grab.height !== vh) {
-    grab.width = vw;
-    grab.height = vh;
+  try {
+    if (grab.width !== vw || grab.height !== vh) {
+      grab.width = vw;
+      grab.height = vh;
+    }
+    const ctx = grab.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(video, 0, 0);
+    const img = ctx.getImageData(0, 0, vw, vh);
+    pool.submit({ id: frameId++, buf: img.data.buffer, w: vw, h: vh }, [img.data.buffer]);
+  } catch (error) {
+    // Without this, an uncaught exception here (e.g. a canvas security error)
+    // propagates out of the requestVideoFrameCallback/rAF loop and silently,
+    // permanently stops scheduleFrame() from ever running again — the receiver
+    // just freezes mid-transfer with no indication anything went wrong. Tear
+    // the pipeline down and surface it the same way `finish()` does.
+    teardownCapture();
+    bar.classList.add("error");
+    etaLabel.textContent = "Transfer failed";
+    showError(error instanceof Error ? error.message : String(error));
+    const heading = document.createElement("div");
+    heading.className = "failed";
+    heading.textContent = "Transfer failed";
+    const detail = document.createElement("p");
+    detail.className = "received-note";
+    detail.textContent =
+      "The capture loop hit an unexpected error. Restart the sender, then scan it again.";
+    result.replaceChildren(heading, detail, restartButton("Try again"));
   }
-  const ctx = grab.getContext("2d", { willReadFrequently: true })!;
-  ctx.drawImage(video, 0, 0);
-  const img = ctx.getImageData(0, 0, vw, vh);
-  pool.submit({ id: frameId++, buf: img.data.buffer, w: vw, h: vh }, [img.data.buffer]);
 }
 
 function onDecoded(bytes: Uint8Array) {
@@ -298,7 +318,9 @@ function goodputKbs(elapsed: number): number {
   );
 }
 
-async function finish(container: Uint8Array, hashOk: boolean, seconds: number) {
+/** Stop the camera, decode pool and stats timer. Shared by a normal finish and
+ *  by an unexpected capture-loop failure — both need the same teardown. */
+function teardownCapture() {
   done = true;
   captureGen++;
   // Tear the whole capture pipeline down: the camera, the stats timer, and the
@@ -308,6 +330,10 @@ async function finish(container: Uint8Array, hashOk: boolean, seconds: number) {
   clearInterval(statsTimer);
   statsTimer = undefined;
   pool.resize(0);
+}
+
+async function finish(container: Uint8Array, hashOk: boolean, seconds: number) {
+  teardownCapture();
   preview.style.display = "none";
   bar.style.width = "100%";
   progressEl.setAttribute("aria-valuenow", "100");

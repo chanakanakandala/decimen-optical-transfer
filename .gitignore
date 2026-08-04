@@ -4,3 +4,10 @@ dist/
 .DS_Store
 dist-standalone/
 artifacts/
+
+# Local env files may contain real secrets — never commit them. .env.demo is
+# intentionally committed (see its own comment) and is the one exception.
+.env
+.env.local
+.env.*.local
+!.env.demo
