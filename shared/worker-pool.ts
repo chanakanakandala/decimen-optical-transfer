@@ -10,6 +10,7 @@
 
 export interface PoolWorker {
   onmessage: ((event: MessageEvent) => void) | null;
+  onerror?: ((event: ErrorEvent) => void) | null;
   postMessage(message: unknown, transfer: Transferable[]): void;
   terminate(): void;
 }
@@ -51,6 +52,14 @@ export class DecodeWorkerPool {
         if (id === -1) return; // warm-up ping, no frame attached
         this.busy[slot] = false;
         if (bytes) this.onDecoded(bytes);
+      };
+      // A worker-level crash (thrown outside the try/catch in worker.ts, e.g.
+      // during module load or WASM instantiation) would otherwise leave this
+      // slot marked busy forever, silently dropping every frame handed to it
+      // from then on. Free the slot and report the failure instead.
+      worker.onerror = (event: ErrorEvent) => {
+        this.busy[slot] = false;
+        console.error("decode worker crashed:", event.message || event);
       };
       this.workers.push(worker);
       this.busy.push(false);
